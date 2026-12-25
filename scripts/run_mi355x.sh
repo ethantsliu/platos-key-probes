@@ -49,7 +49,7 @@ $DOCKER run --rm \
   -w /workspace/repo \
   "${IMAGE}" bash -c "
     set -euo pipefail
-    pip install -q --upgrade 'transformers>=5.10' safetensors accelerate huggingface_hub hf_transfer
+    pip install -q --upgrade 'transformers>=5.10' safetensors accelerate huggingface_hub hf_transfer sentencepiece protobuf pillow einops
     pip install -q --no-build-isolation --no-deps -e .
     python -c 'import torch, transformers; print(\"PyTorch:\", torch.__version__, \"GPUs:\", torch.cuda.device_count(), \"Transformers:\", transformers.__version__)'
     python scripts/run_all.py \

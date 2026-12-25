@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import inspect
 import weakref
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional, Sequence
@@ -303,6 +304,21 @@ def _forward_logits(model: Any, kwargs: dict[str, Any]):
         return model(**kwargs)
 
 
+def _cache_kwarg_name(model: Any) -> str:
+    try:
+        params = inspect.signature(model.forward).parameters
+        if "cache" in params:
+            return "cache"
+    except Exception:
+        pass
+    return "past_key_values"
+
+
+def _get_out_cache(out: Any) -> Any:
+    c = getattr(out, "cache", None)
+    return c if c is not None else getattr(out, "past_key_values", None)
+
+
 @torch.no_grad()
 def greedy_generate(
     model: Any,
@@ -312,6 +328,7 @@ def greedy_generate(
     prefill_hooks: Sequence[contextlib.AbstractContextManager] = (),
 ) -> Tensor:
     """Greedy KV-cached generation with prefill-only hooks (ROCm & hybrid-cache safe)."""
+    cache_key = _cache_kwarg_name(model)
     with contextlib.ExitStack() as stack:
         for h in prefill_hooks:
             stack.enter_context(h)
@@ -325,7 +342,7 @@ def greedy_generate(
             ),
         )
     logits = out.logits[:, -1].float()
-    past = out.past_key_values
+    past = _get_out_cache(out)
     mask, pos = batch.attention_mask, batch.position_ids[:, -1:]
     toks: list[Tensor] = []
     done = torch.zeros(batch.input_ids.shape[0], dtype=torch.bool, device=logits.device)
@@ -340,17 +357,15 @@ def greedy_generate(
             break
         mask = torch.cat([mask, torch.ones_like(mask[:, :1])], dim=1)
         pos = pos + 1
-        out = _forward_logits(
-            model,
-            dict(
-                input_ids=nxt[:, None],
-                attention_mask=mask,
-                position_ids=pos,
-                past_key_values=past,
-                use_cache=True,
-            ),
+        step_kw = dict(
+            input_ids=nxt[:, None],
+            attention_mask=mask,
+            position_ids=pos,
+            use_cache=True,
         )
-        logits, past = out.logits[:, -1].float(), out.past_key_values
+        step_kw[cache_key] = past
+        out = _forward_logits(model, step_kw)
+        logits, past = out.logits[:, -1].float(), _get_out_cache(out)
     return torch.stack(toks, dim=1)
 
 
